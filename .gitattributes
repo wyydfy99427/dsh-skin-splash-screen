@@ -1,0 +1,20 @@
+# 统一换行，避免 Windows 上 CRLF 警告与 diff 噪音
+* text=auto eol=lf
+
+# 脚本/文档按文本处理
+*.py   text eol=lf
+*.ps1  text eol=lf
+*.js   text eol=lf
+*.md   text eol=lf
+*.json text eol=lf
+*.yml  text eol=lf
+
+# 素材与产物是二进制（正常不会进库，保留以防误加）
+*.png  binary
+*.jpg  binary
+*.webp binary
+*.mp4  binary
+*.flac binary
+*.wav  binary
+*.mp3  binary
+*.asar binary

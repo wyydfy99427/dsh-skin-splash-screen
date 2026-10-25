@@ -1,0 +1,27 @@
+{
+  "_comment": "项目状态机。preflight.py 按这里的顺序判定能不能进下一阶段。手工改这里等于改事实，请只在真的完成时改。",
+  "name": "untitled",
+  "created": "",
+  "stage": "intake",
+  "stages": ["intake", "materials", "directions", "approved", "build", "verify", "install", "done"],
+  "gate": {
+    "intake": "project/intake.md 必答项无空缺",
+    "materials": "project/sources.md 记录了来源/版权/日期",
+    "directions": "三个方向板与预览已生成（design-demos/board_A|B|C.png + preview_A|B|C.mp4）",
+    "approved": "direction-approved.md 记录了用户选择原话 + 导演稿.md 已写",
+    "build": "boot.src.html + assets 齐备，且 build_inline 成功",
+    "verify": "acceptance / bgcheck / seam / 音频四项全部达标",
+    "install": "备份存在 + asar 校验通过 + 安装日志有成功行"
+  },
+  "constants": {
+    "EXIT_MS": null,
+    "GATE_T": null,
+    "HX": null,
+    "HY": null,
+    "FX": null,
+    "FY": null,
+    "DUST": null,
+    "BFLY": null
+  },
+  "deliverables": []
+}

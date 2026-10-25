@@ -1,0 +1,45 @@
+# 不要提交的东西
+
+# 派生项目的产物（每个项目自己有一份）
+/my-boot/
+/*-boot/
+
+# 素材与产物：体积大、且多半有版权
+assets/raw/
+assets/build/
+assets/audio/
+assets/fonts/*.ttf
+assets/fonts/*.otf
+render/
+build/
+
+# 案例里的真实工程不进库
+example/shorekeeper/tools/__pycache__/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node
+node_modules/
+package-lock.json
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 临时与调试
+*.log
+_tmp/
+*.tmp
+
+# 自己跑出来的成片（如果要放演示，放一张压缩过的 GIF/PNG 到 docs/）
+*.mp4
+*.mov
+*.flac
+*.wav
