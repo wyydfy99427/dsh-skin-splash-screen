@@ -1,8 +1,10 @@
 # dsh-skin-splash-screen
 
-给 DeepSeek Harness 换一张启动脸。
+给 DeepSeek Harness 更改启动页面，是一套完整流程：直接用 DeepSeek Harness 进行安装，由 AI 引导你设计自己想要的启动页面。个人走过的坑我都记录了下来，并用大肥鱼整理成这个仓库，希望大家能一起来改进。
 
-最早是为了做一支「守岸人」的启动动画，从问清需求、找素材、出三个方向、写规格、搭页面、跑验收，一直到最后打进 asar，整套走了一遍。踩的坑都记下来了，顺手整理成这个仓库，省得下次再从头折腾。
+**English**
+
+Changing the DeepSeek Harness startup page is a complete workflow: install it directly through DeepSeek Harness, and let the AI walk you through designing the startup page you want. I wrote down every pitfall I ran into along the way and put this repository together with 大肥鱼 — hope everyone can help improve it.
 
 ![演示](docs/media/demo.gif)
 
