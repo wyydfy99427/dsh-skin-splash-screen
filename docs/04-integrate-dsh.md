@@ -141,7 +141,32 @@ Move-Item "$dir\app.asar.tmp" "$dir\app.asar" -Force
 
 | 项 | 说明 |
 |---|---|
-| 应用更新 | 更新会覆盖 asar，动画消失，需要重装（把这个写进交付说明） |
+| 应用更新 | 更新会覆盖 asar，动画消失 → **一条命令恢复**：`python tools/refresh.py --build --verify --install`（见下节） |
 | 签名/完整性 | fuses disabled 时无影响；enabled 时必须放弃这条路 |
 | 首次安装 | 需要退出应用，用户会短暂失去窗口 |
-| 卸载 | 恢复备份的 asar 即可 |
+| 卸载 | 恢复备份的 asar 即可（`python tools/refresh.py --restore`） |
+
+---
+
+## C. 更新之后：`tools/refresh.py`
+
+**DSH 每次更新都会把 `app.asar` 整包换回原版**，我们注入的 `dist/index.html` 随之消失。判断方法：启动动画不见了、或者看到原生的「HARNESS + Loading plugins…」卡片。
+
+```bash
+python tools/refresh.py                            # 只报告，什么都不改
+python tools/refresh.py --build                    # 重新锚定 + 重建 + 重打包
+python tools/refresh.py --build --verify           # 再加一道遮挡自测
+python tools/refresh.py --build --verify --install # 一键装回去（会关掉 DSH）
+python tools/refresh.py --restore                  # 装回备份的原版
+```
+
+退出码：`0` 正常 / `1` 出错 / `2` 构建期间归档又被更新了（重跑一次）。
+
+它做四件事，每一步都是手工做时最容易静默出错的地方：
+
+1. **发现归档变了** —— 比对 `EXPECTED_SHA256`；变了就重新锚定，并在 `tools/repack_asar.py` 的注释历史表里留一行。
+2. **从 live 归档里重新推导原始 index.html** —— 不再依赖 `ref/` 里那份会过期的手工副本。注入层的剥离是 `build_boot_page.py` 拼接的逆运算（`<body>` 之后到第一个 `</script>`，并吃掉紧跟的一个换行），不是正则猜。
+3. **重建 + 重打包** —— 调 `build_boot_page.py` 与 `repack_asar.py`，后者逐成员回读比对，断言"只有 `dist/index.html` 变了"。
+4. **可选：遮挡自测** —— `--verify` 跑 `tools/test_occlusion.py`，用 `elementFromPoint` 证明「应用/编辑」菜单与插件小人在启动期间确实被盖住、确认后才出现。**它失败就不装**。
+
+> 一个反直觉的细节：如果 live 归档**已经**带着覆盖层（比如你刚装完又跑一次 `--build`），脚本**不会**重新锚定。否则仓库基线会被记成我们自己产出的补丁包，下一次真正的更新看起来就像"对不上一个从来没 pristine 过的基线"。这种情况下重建结果是**逐字节相同**的，`repack` 会打印 `VERIFIED rebuild is byte-identical to the input (already patched)`——这是成功，不是失败。

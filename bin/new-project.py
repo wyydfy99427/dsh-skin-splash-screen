@@ -63,9 +63,11 @@ TOOL_FILES = [
     # 页面与装机
     "build_inline.py", "build_plugin.py", "build_boot_page.py",
     "repack_asar.py", "install_asar.ps1", "apply-install.ps1", "_app.ps1",
+    # 更新后重装：DSH 每次更新都会把 app.asar 换回原版，refresh 是那条一键恢复路
+    "refresh.py",
     "asar.js", "asarinfo.js",
     # 自测
-    "test_plugin.py", "test_boot_page.py",
+    "test_plugin.py", "test_boot_page.py", "test_occlusion.py",
 ]
 
 SOURCES_STUB = """# 素材来源台账
