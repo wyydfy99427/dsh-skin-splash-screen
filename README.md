@@ -49,7 +49,9 @@ python tools/refresh.py --build --verify # 再跑一遍遮挡自测
 python tools/refresh.py --restore       # 装回备份的原版
 ```
 
-装载那一下要关掉 DSH，所以它把决定权留给你，不会背着你动手。
+装那一步要关掉 DSH，而脚本通常就跑在 DSH 里面，自己关自己会在"拷完了还没校验"的半路断掉——正好是留下半个安装的那个窗口。所以 `--install` 不自己干，而是丢给一个计划任务：等 15 秒（够你把正在说的话说完），关掉应用，替换，校验 SHA256，再拉起来。等"应用关掉了"的判据不是进程数为零——有个子进程用 `taskkill` 杀不掉——而是**能不能独占打开那个归档文件**。
+
+不喜欢它自作主张就先别加 `--install`，`--build` 之后手动跑 `tools/install_asar.ps1 -Wait` 一样的。
 
 `--verify` 那步值得单独说：DSH 更新之后，两个插件的小人和 Windows 的「应用/编辑」按钮会跑到启动画面上面来。原因是那层的 `z-index` 是 1100，而插件走的 `shell.overlay` 整个被困在应用根节点那个 1000 的层叠上下文里，怎么调都压不上去。只有 asar 里注入的这层（`z-index:2147483647`，紧跟 `<body>`，先于应用包执行）能盖住。`--verify` 用 `elementFromPoint` 实测这件事，不是看 CSS 猜的。
 

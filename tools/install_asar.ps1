@@ -56,17 +56,55 @@ function Get-Sha256([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
-function Wait-ForExit {
-    $procs = @(Get-AppProcesses)
-    if ($procs.Count -eq 0) { return }
-    Write-Host ("waiting for {0} process(es) of {1} to exit ..." -f $procs.Count, $appName)
-    $deadline = (Get-Date).AddMinutes(4)
-    while (@(Get-AppProcesses).Count -gt 0) {
-        if ((Get-Date) -gt $deadline) { throw 'timed out waiting for the app to exit' }
-        Start-Sleep -Milliseconds 700
+function Test-ArchiveWritable {
+    # The real readiness test. The process count is not: an Electron app can
+    # leave behind a child that taskkill refuses to end ("The operation
+    # attempted is not supported"), and then a count-based wait spins until its
+    # deadline even though nothing still holds the archive. What actually blocks
+    # the swap is the file handle, so ask the handle.
+    if (-not (Test-Path -LiteralPath $live)) { return $true }
+    try {
+        $fs = [System.IO.File]::Open($live, 'Open', 'ReadWrite', 'None')
+        $fs.Close()
+        $fs.Dispose()
+        return $true
+    } catch {
+        return $false
     }
-    Start-Sleep -Milliseconds 1200   # let the OS release the handle
-    Write-Host 'app closed.'
+}
+
+function Stop-AppProcesses {
+    # taskkill can give up on a child process; Stop-Process -Force usually
+    # succeeds where it does. Failures are ignored on purpose -- the probe, not
+    # this function, decides whether the handle is gone.
+    foreach ($p in @(Get-Process -Name $appName -ErrorAction SilentlyContinue)) {
+        try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
+    }
+}
+
+function Wait-ForExit {
+    if (Test-ArchiveWritable) {
+        Write-Host 'archive is already writable; no wait needed.'
+        return
+    }
+    $procs = @(Get-AppProcesses)
+    Write-Host ("waiting for {0} process(es) of {1} to release the archive ..." -f $procs.Count, $appName)
+    $deadline = (Get-Date).AddMinutes(3)
+    $nextKill = (Get-Date).AddSeconds(5)
+    while (-not (Test-ArchiveWritable)) {
+        if ((Get-Date) -gt $deadline) {
+            throw 'timed out waiting for the live archive to become writable'
+        }
+        Start-Sleep -Milliseconds 500
+        # Anything still holding a handle gets another force-kill every few
+        # seconds, so a stubborn child cannot outlast the deadline.
+        if ((Get-Date) -ge $nextKill) {
+            $nextKill = (Get-Date).AddSeconds(5)
+            Stop-AppProcesses
+        }
+    }
+    Start-Sleep -Milliseconds 500   # let the last handle close cleanly
+    Write-Host 'archive is writable.'
 }
 
 function Show-State {
@@ -112,7 +150,7 @@ if ($Restore) {
         Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (-not $latest) { throw "no backup archive in $backupDir" }
     Write-Host ("restoring {0} ({1:N0} B)" -f $latest.Name, $latest.Length)
-    if (-not $Force -and @(Get-AppProcesses).Count -gt 0) { Wait-ForExit }
+    if (-not $Force -and -not (Test-ArchiveWritable)) { Wait-ForExit }
     Copy-Item -LiteralPath $latest.FullName -Destination $live -Force
     Write-Host ("restored sha256 {0}" -f (Get-Sha256 $live))
     exit 0
@@ -120,7 +158,7 @@ if ($Restore) {
 
 # ---------------------------------------------------------------- install
 if (-not (Test-Path -LiteralPath $staged)) { throw "staged archive missing: $staged" }
-$running = if ($Force) { 0 } else { @(Get-AppProcesses).Count }
+$running = if ($Force) { 0 } elseif (Test-ArchiveWritable) { 0 } else { 1 }
 if ($running -gt 0) {
     if ($Wait) { Wait-ForExit } else { throw "$appName is running; use -Wait or close it first" }
 }

@@ -73,7 +73,7 @@
 | `repack_asar.py` | 只替换 `dist/index.html` 成员，重算 integrity 与 header 长度，回读逐成员校验。`--check` 先看基线 SHA 是否还是旧的。 |
 | `install_asar.ps1` | 备份 → 复制 → 校验 → 失败回滚。`-Check` 只看状态；`-Wait` 等应用退出再装；`-Restore` 回滚。 |
 | `_app.ps1` | 解析"哪个在跑的应用拥有 `resources\app.asar`"（沿进程祖先 → 全进程扫描），并推出应用名与启动 exe。 |
-| `apply-install.ps1` | **脱离父进程用的安装包装器**：settle → 关应用 → 重试替换（用可写性判断句柄）→ 校验 → relaunch 或 shutdown。由计划任务拉起。 |
+| `apply-install.ps1` | **脱离父进程用的安装包装器**：settle → 调 `install_asar.ps1 -Wait`（内部按句柄可写性等应用释放归档）→ 校验 SHA256 → relaunch / shutdown / 不重启。由计划任务拉起。 |
 | `test_plugin.py` | stub `__ModuleLoader__` + `apply(ctx)`，在夹具页里挂插件，断言注册/门控/点击/postMessage/卸载/会话标记。 |
 | `test_boot_page.py` | 起本地 http（`file://` 下 `sessionStorage` 会抛 SecurityError），模拟外壳注入 `__DSH_BOOT_READY__`，断言覆盖层覆盖/点击/移除/不重播。 |
 

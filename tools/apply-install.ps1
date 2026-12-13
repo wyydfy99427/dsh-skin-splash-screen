@@ -1,17 +1,24 @@
-# apply-install.ps1 - detached installer wrapper.
+# apply-install.ps1 - the detached half of the swap.
 #
-# Why this exists: installing must kill the app, and the agent usually runs
-# inside that app, so killing it kills the agent. The real install therefore
-# runs here and is launched by a scheduled task, which survives the parent.
+# Why a separate script: installing has to close the app, and the agent usually
+# runs inside that app, so an inline install kills itself somewhere between
+# "copied the file" and "verified the hash" -- exactly the window where a
+# half-install lives. This runs as a scheduled task, which is a separate root
+# process and therefore survives the parent's death.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\apply-install.ps1 -Mode relaunch
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\apply-install.ps1 -Mode shutdown -SettleSeconds 15
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\apply-install.ps1 -DryRun
 #
-# settle -> close the app -> retry the swap until the handle is free (never poll
-# Get-Process, that hangs) -> verify SHA256 -> relaunch or shut down.
-# Every step is appended to build\install-log.txt.
+# All the actual work (backup, swap, hash verify, rollback) lives in
+# install_asar.ps1, which has been the proven path since the first install. This
+# file only adds the things a background task needs: a settle delay so the agent
+# can finish its message, and a relaunch (or shutdown) at the end. Reusing
+# install_asar.ps1 instead of reimplementing the copy loop here is the point:
+# the one path that has actually worked keeps working.
 #
-# ASCII only: Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI.
+# ASCII only: Windows PowerShell 5.1 reads a BOM-less UTF-8 script as ANSI, so
+# non-ASCII comments become parse errors there.
 
 [CmdletBinding()]
 param(
@@ -21,6 +28,10 @@ param(
     # give the agent time to finish its last message before we kill anything
     [int]$SettleSeconds = 15,
     [int]$ShutdownDelaySeconds = 30,
+    [switch]$DryRun,
+    # Same swap, but leave the app closed afterwards. Restore uses this: the
+    # caller asked for the old archive, not for the app to come back up.
+    [switch]$NoRelaunch,
     [string]$Live = '',
     [string]$AppName = ''
 )
@@ -30,83 +41,84 @@ $ErrorActionPreference = 'Continue'
 
 $root  = Split-Path -Parent $PSScriptRoot
 $stage = Join-Path $root 'build\app.asar'
-$log   = Join-Path $root 'build\install-log.txt'
+$logDir = Join-Path $root 'build'
+$log   = Join-Path $logDir ('install-log-{0}.txt' -f (Get-Date).ToString('yyyyMMdd-HHmmss'))
+
+# The log directory may not exist yet on a fresh project, and Add-Content to a
+# missing directory is a non-terminating error that try/catch does not absorb.
+New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
 $live    = if ($Live)    { $Live }    else { Resolve-LiveAsar }
 $appName = if ($AppName) { $AppName } else { Resolve-AppName $live }
-$liveDir = Split-Path -Parent $live
-$tmp     = Join-Path $liveDir 'app.asar.bootanim.tmp'
 $exe     = Resolve-AppExe $live
 
 function W([string]$m) {
     $line = ('{0}  {1}' -f (Get-Date).ToString('HH:mm:ss'), $m)
     Write-Output $line
-    try { Add-Content -LiteralPath $log -Value $line -Encoding UTF8 } catch { }
+    try { Add-Content -LiteralPath $log -Value $line -Encoding UTF8 -ErrorAction Stop } catch { }
 }
 
 W ('install start (mode={0})' -f $Mode)
-W ("live  $live")
-W ("exe   $exe")
+W ("log    $log")
+W ("live   $live")
+W ("exe    $exe")
 W ("staged $stage")
+W ("settle $SettleSeconds")
 
 if (-not (Test-Path -LiteralPath $stage)) {
     W 'ABORT: staged archive missing (run build_boot_page.py + repack_asar.py)'
     exit 1
 }
 
-W ("settling {0} s so the agent can finish its message ..." -f $SettleSeconds)
+$stagedSha = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash.ToLowerInvariant()
+W ('staged {0:N0} B  sha {1}' -f (Get-Item -LiteralPath $stage).Length, $stagedSha)
+
+if ($DryRun) {
+    W 'dry run: not closing anything, not swapping'
+    exit 0
+}
+
+W ('settling {0} s so the agent can finish its message ...' -f $SettleSeconds)
 Start-Sleep -Seconds $SettleSeconds
 
-$procs = @(Get-Process -Name $appName -ErrorAction SilentlyContinue)
-W ('closing {0} process(es)' -f $procs.Count)
-foreach ($p in $procs) { try { $p.Kill() } catch { } }
-Start-Sleep -Seconds 5
+# install_asar.ps1 -Wait owns the hard part: it probes whether the archive
+# handle is actually free (not whether the process count is zero) and force
+# kills anything still holding it, up to a 3 minute deadline.
+W 'running install_asar.ps1 -Wait -Install'
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install_asar.ps1') `
+    -Wait -Install -Live $live -AppName $appName *>&1 |
+    ForEach-Object { W ("  $_") }
+$rc = $LASTEXITCODE
+W ('install_asar.ps1 exit {0}' -f $rc)
 
-$ok = $false
-for ($i = 1; $i -le 90; $i++) {
-    try {
-        Copy-Item -LiteralPath $stage -Destination $tmp -Force -ErrorAction Stop
-        Move-Item -LiteralPath $tmp   -Destination $live -Force -ErrorAction Stop
-        $ok = $true
-        W ('replaced app.asar on attempt {0}' -f $i)
-        break
-    } catch {
-        if ($i -eq 90) { W ('replace failed: {0}' -f $_.Exception.Message) }
-        Start-Sleep -Milliseconds 800
-    }
+$have = ''
+if (Test-Path -LiteralPath $live) {
+    $have = (Get-FileHash -LiteralPath $live -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+W ("live   $have")
 
-if ($ok) {
-    $want = (Get-FileHash -LiteralPath $stage -Algorithm SHA256).Hash.ToLower()
-    $have = (Get-FileHash -LiteralPath $live  -Algorithm SHA256).Hash.ToLower()
-    W ("staged $want")
-    W ("live   $have")
-    if ($have -eq $want) {
-        W 'installed and verified'
-    } else {
-        W 'HASH MISMATCH -- live archive does not match the staged one'
-        $ok = $false
-    }
-}
-
-if (-not $ok) {
-    W 'install did not complete'
+if ($rc -ne 0 -or $have -ne $stagedSha) {
+    W 'INSTALL FAILED - live archive does not match the staged one'
     if ($Mode -eq 'relaunch') {
-        W 'relaunching the app on whatever archive is there now'
+        W 'relaunching on whatever archive is there now, so the machine is usable'
         try { Start-Process -FilePath $exe } catch { W ("relaunch failed: {0}" -f $_.Exception.Message) }
     }
+    W 'done'
     exit 1
 }
 
-switch ($Mode) {
-    'relaunch' {
-        W 'relaunching'
-        try { Start-Process -FilePath $exe } catch { W ("relaunch failed: {0}" -f $_.Exception.Message) }
-    }
-    'shutdown' {
-        W ("shutting down in {0} s" -f $ShutdownDelaySeconds)
-        shutdown /s /t $ShutdownDelaySeconds /c "Boot screen installed." | Out-Null
-    }
+W 'installed and verified'
+
+if ($NoRelaunch) {
+    W 'leaving the app closed (-NoRelaunch)'
+} elseif ($Mode -eq 'shutdown') {
+    W ('shutting down in {0} s' -f $ShutdownDelaySeconds)
+    shutdown /s /t $ShutdownDelaySeconds /c "Boot screen installed." | Out-Null
+} else {
+    W 'relaunching'
+    Start-Sleep -Seconds 2
+    try { Start-Process -FilePath $exe } catch { W ("relaunch failed: {0}" -f $_.Exception.Message) }
 }
 
 W 'done'
+exit 0

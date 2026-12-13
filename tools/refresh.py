@@ -285,25 +285,70 @@ def install() -> int:
     if not os.path.exists(STAGED):
         print("no staged archive; run with --build first")
         return 1
+    return detach_install()
+
+
+def detach_install(mode: str = "relaunch", settle: int = 15) -> int:
+    """Hand the swap to a scheduled task.
+
+    The swap has to close the app, and this process runs inside that app, so
+    doing it inline kills ourselves between "copied the file" and "verified the
+    hash" -- exactly the window where a half-install lives. The task is a
+    separate root process, so it outlives us.
+
+    `/RL HIGHEST` is deliberately absent: creating a highest-privilege task
+    fails with "Access is denied" unless the caller is already elevated, and the
+    swap does not need it.
+    """
     script = os.path.join(TOOLS, "apply-install.ps1")
     if not os.path.exists(script):
         print(f"missing {script}")
         return 1
+
+    task = "ShorekeeperBootInstall"
+    # -NoRelaunch is a switch on apply-install.ps1, so the -Mode value stays valid.
+    script_mode = "relaunch" if mode == "no-relaunch" else mode
+    extra = " -NoRelaunch" if mode == "no-relaunch" else ""
+    args = (
+        f'powershell -NoProfile -ExecutionPolicy Bypass -File "{script}" '
+        f'-Mode {script_mode} -SettleSeconds {settle}{extra}'
+    )
+
+    # Schedule a couple of minutes out, then run it immediately: /sc once
+    # insists on a start time, and /run fires it right away regardless.
+    when = time.strftime("%H:%M", time.localtime(time.time() + 120))
+    for cmd in (
+        ["schtasks", "/Delete", "/TN", task, "/F"],
+        ["schtasks", "/Create", "/TN", task, "/TR", args, "/SC", "ONCE",
+         "/ST", when, "/F"],
+        ["schtasks", "/Run", "/TN", task],
+    ):
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0 and cmd[1] != "/Delete":
+            print(f"  {cmd[0]} {cmd[1]}: {proc.stderr.strip() or proc.stdout.strip()}")
+            return 1
+
     print()
-    print("the app has to close for the swap; this launcher survives that")
-    rc = subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-         "-File", script, "-Mode", "relaunch"],
-        cwd=ROOT,
-    ).returncode
-    return rc
+    print("  swap handed to a detached task (it survives this session ending).")
+    print(f"  waits {settle}s -> closes the app -> swaps -> verifies SHA256 -> {mode}.")
+    print("  watch:  build\\install-log-<timestamp>.txt")
+    print(f"  cancel: schtasks /Delete /TN {task} /F")
+    return 0
 
 
 def restore(live: str) -> int:
+    """Put the newest pre-patch archive back, through the same detached swap.
+
+    Restoring is the same operation as installing with a different payload, so
+    it goes through the same script. One path means the rollback cannot rot
+    while the install path is maintained.
+    """
     backup_dir = os.path.join(BUILD, "asar-backup")
     if not os.path.isdir(backup_dir):
         print(f"no backups in {backup_dir}")
         return 1
+    # Newest first. install_asar.ps1 writes app.asar.<timestamp>; older by-hand
+    # copies use the same shape, so one sort covers both.
     files = sorted(
         (f for f in os.listdir(backup_dir) if f.startswith("app.asar.")),
         reverse=True,
@@ -312,16 +357,18 @@ def restore(live: str) -> int:
         print("no backup archive found")
         return 1
     latest = os.path.join(backup_dir, files[0])
-    print(f"restoring {files[0]} ({os.path.getsize(latest):,} B)")
-    script = os.path.join(TOOLS, "install_asar.ps1")
-    if not os.path.exists(script):
-        print(f"missing {script}")
-        return 1
-    return subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-         "-File", script, "-Wait", "-Restore"],
-        cwd=ROOT,
-    ).returncode
+    size = os.path.getsize(latest)
+    print(f"\nrestoring {files[0]}  ({size:,} B)")
+
+    if live and os.path.exists(live) and size == os.path.getsize(live):
+        print("  that is the same size as the live archive; nothing to restore")
+        return 0
+
+    # Stage it where the installer expects to find its payload.
+    os.makedirs(BUILD, exist_ok=True)
+    shutil.copyfile(latest, STAGED)
+    print(f"  staged -> {STAGED}")
+    return detach_install(mode="no-relaunch")
 
 
 # ------------------------------------------------------------------ main
@@ -355,14 +402,14 @@ def main() -> int:
     st = report(live)
     print_state(st)
 
-    if st["covered"] and not args.build:
-        print("\nnothing to do: the boot screen is already installed.")
-        print("to rebuild anyway (e.g. after editing boot.src.html): --build")
-        return 0
-
-    if not args.build and not args.install:
+    # No action flags at all means this is a pure report. Any flag past this
+    # point must actually run: `--verify` on its own used to fall into the
+    # "covered, nothing to do" branch and exit 0, which reads as "the check
+    # passed" when nothing was checked.
+    if not (args.build or args.verify or args.install):
         if st["covered"]:
-            print("\nnothing to do.")
+            print("\nnothing to do: the boot screen is already installed.")
+            print("to rebuild anyway (e.g. after editing boot.src.html): --build")
         else:
             print("\nrun with --build to rebuild, or --build --install to install.")
         return 0

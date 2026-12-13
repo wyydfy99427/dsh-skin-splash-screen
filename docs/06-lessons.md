@@ -79,6 +79,7 @@ DSH 更新会把 `app.asar` 整包换掉，注入的首页跟着消失。下面�
 | 症状 | 根因 | 修法 |
 |---|---|---|
 | 更新后启动动画没了，只剩原生转圈 | 更新换的是**整包**，不是补丁；`dist/index.html` 回到 825 B 原档 | 一条命令恢复：`refresh.py --build` |
+| 安装脚本等"进程全部退出"，等到超时也没装上 | `taskkill` 对一个子进程报 `The operation attempted is not supported`，杀了也还在；**进程数不是判据** | 改判**归档句柄能否独占打开**（`[IO.File]::Open(...,'ReadWrite','None')`），每 5 秒用 `Stop-Process -Force` 补杀，直到探测成功 |
 | 每次都改不干净，重建页比原页长 1 字节 | 用正则剥注入层，留下一个换行 | 剥离要取 `build_boot_page.py` 拼接的**逆运算**，精确到换行 |
 | 重打包后 Electron 起不来，报 `Extra data` | asar 头 JSON 用 `\0` 补位，`JSON.parse` 不接受尾随 NUL | 补**空格**；且新版 asar 的 `json_len` 记录的是未补位长度，解析器要两种约定都认 |
 | 重打包"验证通过"但实际什么都没换 | `--out` 指向了输入归档，`verify()` 读的是自己刚写的文件 | 输入输出同路径时直接拒绝（假通过比报错危险） |
@@ -86,6 +87,9 @@ DSH 更新会把 `app.asar` 整包换掉，注入的首页跟着消失。下面�
 | 遮挡测试报 `children: 0`，说应用没启动 | 复用上次抽出的 dist，而更新把 bundle 指纹全改了 → app 包 404 | 从当前 index 的引用里重新抽资源，缺谁补谁 |
 | 自测盯着一个永远不存在的节点 | 测试里硬编码了覆盖层 id，和 builder 里的常量各写一遍 | 从 `build_boot_page.py` 读 `LAYER_ID`，单一来源 |
 | 刚装完再跑一次 `--build`，基线被改成补丁包 | 无条件重新锚定 | 已带覆盖层时不重锚，只保留原基线 |
+| 单独跑 `--verify` 什么都不查、还 exit 0 | 它先撞上"已装好 → 没事可做"的分支 | 有 action 标志就必须真的执行；只有完全不带标志才是纯报告 |
+| 新建项目里一跑装机脚本就报一串 `DirectoryNotFound` | `build\` 还不存在，`Add-Content` 往不存在的目录写是**非终止错误**，`try/catch` 吞不掉 | 先 `New-Item -Force` 建目录，并给 `Add-Content` 加 `-ErrorAction Stop` |
+| `schtasks /Create /RL HIGHEST` 报 `Access is denied` | 非提权会话不能建最高权限任务 | 去掉 `/RL HIGHEST`；换归档本来也不需要提权 |
 
 `refresh.py` 把这些全收进一条命令，并且**默认不装**：先报告，加 `--build` 才构建，加 `--install` 才动 live 归档。装机要关掉 DSH，所以它把选择权留给用户。
 
